@@ -87,6 +87,8 @@ Check balance for a vault account:
 curl -X GET http://localhost:3000/api/balance/vault/23
 ```
 
+**UTXO limit:** a single transfer can spend at most 250 UTXOs. If the balance is sufficient but cannot be covered by the 250 largest UTXOs of the source address, the transfer is rejected before anything is signed. The SDK throws `TooManyUtxosError` (with a `details` object) and `/api/transfer` returns HTTP 400 with `code: "TOO_MANY_UTXOS"`, the UTXO count, and the maximum amount the recipient can receive in one transaction. Send a smaller amount or split the transfer.
+
 Transfer tokens:
 ```bash
 curl -X POST http://localhost:3000/api/transfer \

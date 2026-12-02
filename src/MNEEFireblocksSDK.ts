@@ -24,6 +24,7 @@ import {
   formatTokenAmount,
 } from "./utils/token.utils.js";
 import { Logger } from "./utils/logger.js";
+import { MAX_UTXOS_PER_TX, TooManyUtxosError } from "./utils/errors.js";
 
 /**
  * MNEE Fireblocks SDK
@@ -272,6 +273,44 @@ export class MNEEFireblocksSDK {
 
       // Calculate amount needed for UTXOs
       const amountNeeded = useGrossAmount ? amount : tokenSatAmt + fee;
+
+      // Fail early (before fetching anything or signing) when the balance is sufficient
+      // overall but cannot be spent within the per-transaction input limit
+      const spendable = this.transactionService.getSpendableSummary(utxos);
+      if (
+        spendable.total >= amountNeeded &&
+        amountNeeded > spendable.maxSpendable
+      ) {
+        const feeTiers = this.tokenConfig.fees;
+        const feeFor = (amt: number) =>
+          feeTiers.find((t) => amt >= t.min && amt <= t.max)?.fee ?? 0;
+
+        // Fee on top: largest net amount n such that n + fee(n) <= maxSpendable
+        const maxNetToRecipient = feeTiers
+          .map((t) => spendable.maxSpendable - t.fee)
+          .filter((n, i) => n > 0 && n >= feeTiers[i].min && n <= feeTiers[i].max)
+          .reduce((best, n) => Math.max(best, n), 0);
+        // Fee deducted: recipient gets maxSpendable - fee(maxSpendable)
+        const maxGrossToRecipient = Math.max(
+          0,
+          spendable.maxSpendable - feeFor(spendable.maxSpendable)
+        );
+
+        this.logger.error(
+          `Transfer needs more than ${MAX_UTXOS_PER_TX} UTXOs: need ${formatTokenAmount(
+            amountNeeded
+          )}, max spendable in one tx ${formatTokenAmount(spendable.maxSpendable)}`
+        );
+        throw new TooManyUtxosError({
+          amountNeeded,
+          totalAvailable: spendable.total,
+          utxoCount: spendable.count,
+          maxSpendable: spendable.maxSpendable,
+          maxNetToRecipient,
+          maxGrossToRecipient,
+          maxInputs: MAX_UTXOS_PER_TX,
+        });
+      }
 
       // Select UTXOs
       const { selectedUtxos, signingAddresses, tokensIn } =
