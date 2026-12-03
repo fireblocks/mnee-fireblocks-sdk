@@ -25,6 +25,7 @@ import {
 } from "./utils/token.utils.js";
 import { Logger } from "./utils/logger.js";
 import { MAX_UTXOS_PER_TX, TooManyUtxosError } from "./utils/errors.js";
+import { computeRecipientMaxima } from "./utils/fee.utils.js";
 
 /**
  * MNEE Fireblocks SDK
@@ -281,20 +282,8 @@ export class MNEEFireblocksSDK {
         spendable.total >= amountNeeded &&
         amountNeeded > spendable.maxSpendable
       ) {
-        const feeTiers = this.tokenConfig.fees;
-        const feeFor = (amt: number) =>
-          feeTiers.find((t) => amt >= t.min && amt <= t.max)?.fee ?? 0;
-
-        // Fee on top: largest net amount n such that n + fee(n) <= maxSpendable
-        const maxNetToRecipient = feeTiers
-          .map((t) => spendable.maxSpendable - t.fee)
-          .filter((n, i) => n > 0 && n >= feeTiers[i].min && n <= feeTiers[i].max)
-          .reduce((best, n) => Math.max(best, n), 0);
-        // Fee deducted: recipient gets maxSpendable - fee(maxSpendable)
-        const maxGrossToRecipient = Math.max(
-          0,
-          spendable.maxSpendable - feeFor(spendable.maxSpendable)
-        );
+        const { net: maxNetToRecipient, gross: maxGrossToRecipient } =
+          computeRecipientMaxima(spendable.maxSpendable, this.tokenConfig.fees);
 
         this.logger.error(
           `Transfer needs more than ${MAX_UTXOS_PER_TX} UTXOs: need ${formatTokenAmount(
