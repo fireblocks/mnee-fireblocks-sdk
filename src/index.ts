@@ -6,7 +6,7 @@ export { TooManyUtxosError, MAX_UTXOS_PER_TX } from './utils/errors.js';
 export type { TooManyUtxosDetails } from './utils/errors.js';
 
 export type {
-  UTXO,
+  UTXO_v2,
   MNEEConfig,
   FireblocksSignature,
   SignatureRequest,

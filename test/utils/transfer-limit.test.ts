@@ -29,7 +29,9 @@ function makeSdk(utxos: any[]) {
     fees: FEES,
   };
   sdk.cosignerService = {
-    fetchUtxos: async () => utxos,
+    // Honour pagination like the real cosigner: an empty page ends the loop
+    fetchUtxos: async (_addresses: string[], page: number, limit: number) =>
+      utxos.slice((page - 1) * limit, page * limit),
     // Anything past the pre-check must not be reached by these tests
     fetchTransaction: async () => {
       throw new Error("reached tx building");
@@ -88,5 +90,14 @@ describe("transferTokens UTXO limit pre-check", () => {
     await expect(
       sdk.transferTokens("recipient", 400_000, wallet),
     ).rejects.toThrow(/Insufficient MNEE tokens/);
+  });
+
+  it("fails instead of working with a truncated UTXO list when the page cap is hit", async () => {
+    const sdk = makeSdk(utxos);
+    // A cosigner that never returns an empty page
+    sdk.cosignerService.fetchUtxos = async () => [utxo(0, 1_000)];
+    await expect(
+      sdk.transferTokens("recipient", 200_000, wallet),
+    ).rejects.toThrow(/Too many UTXOs to load/);
   });
 });
