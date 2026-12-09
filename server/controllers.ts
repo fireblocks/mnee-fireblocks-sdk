@@ -1,6 +1,8 @@
 import { Request, Response } from "express";
 import { MNEEFireblocksSDK } from "../src/MNEEFireblocksSDK.js";
 import { Logger } from "../src/utils/logger.js";
+import { TooManyUtxosError } from "../src/utils/errors.js";
+import { satoshisToTokens } from "../src/utils/token.utils.js";
 
 // Initialize logger for the controllers
 const logger = new Logger("API-Controllers");
@@ -18,7 +20,7 @@ export function healthCheck(req: Request, res: Response) {
 export function getServerInfo(req: Request, res: Response) {
   res.status(200).json({
     name: "MNEE-BSV API",
-    version: "1.0.0",
+    version: "1.1.0",
     cosignerUrl:
       process.env.MNEE_COSIGNER_URL?.replace(/\/v\d+$/, "") || "Not configured",
     defaultVaultAccount: process.env.FIREBLOCKS_VAULT_ACCOUNT || "Not provided",
@@ -158,6 +160,19 @@ export async function transferTokens(
       "Error transferring tokens:",
       error instanceof Error ? error.message : error
     );
+    if (error instanceof TooManyUtxosError) {
+      const d = error.details;
+      return res.status(400).json({
+        error: error.message,
+        code: "TOO_MANY_UTXOS",
+        maxInputs: d.maxInputs,
+        utxoCount: d.utxoCount,
+        totalAvailable: satoshisToTokens(d.totalAvailable),
+        maxNetToRecipient: satoshisToTokens(d.maxNetToRecipient),
+        maxGrossToRecipient: satoshisToTokens(d.maxGrossToRecipient),
+        unit: "MNEE",
+      });
+    }
     res.status(500).json({ error: error.message });
   }
 }

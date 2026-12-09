@@ -24,6 +24,8 @@ import {
   formatTokenAmount,
 } from "./utils/token.utils.js";
 import { Logger } from "./utils/logger.js";
+import { MAX_UTXOS_PER_TX, TooManyUtxosError } from "./utils/errors.js";
+import { computeRecipientMaxima } from "./utils/fee.utils.js";
 import { AxiosError } from "axios";
 
 /**
@@ -194,7 +196,7 @@ export class MNEEFireblocksSDK {
       this.logger.info("Fetching MNEE UTXOs");
       const utxos = [];
       let page = 1;
-      const limit = 1;
+      const limit = 100;
       const maxPages = 100; // Safety limit to prevent infinite loops
 
       // Fetch all pages of UTXOs until we get an empty result
@@ -226,8 +228,14 @@ export class MNEEFireblocksSDK {
       }
 
       if (page > maxPages) {
-        this.logger.warn(
+        // Truncated UTXO list would make every balance/limit figure wrong, so fail instead of continuing
+        this.logger.error(
           `Reached maximum page limit (${maxPages}) while fetching UTXOs`
+        );
+        throw new Error(
+          `Too many UTXOs to load for ${senderAddress} (more than ${
+            maxPages * limit
+          }); cannot build the transfer`
         );
       }
 
@@ -328,6 +336,32 @@ export class MNEEFireblocksSDK {
 
       // Calculate amount needed for UTXOs
       const amountNeeded = useGrossAmount ? amount : tokenSatAmt + fee;
+
+      // Fail early (before fetching anything or signing) when the balance is sufficient
+      // overall but cannot be spent within the per-transaction input limit
+      const spendable = this.transactionService.getSpendableSummary(utxos);
+      if (
+        spendable.total >= amountNeeded &&
+        amountNeeded > spendable.maxSpendable
+      ) {
+        const { net: maxNetToRecipient, gross: maxGrossToRecipient } =
+          computeRecipientMaxima(spendable.maxSpendable, this.tokenConfig.fees);
+
+        this.logger.error(
+          `Transfer needs more than ${MAX_UTXOS_PER_TX} UTXOs: need ${formatTokenAmount(
+            amountNeeded
+          )}, max spendable in one tx ${formatTokenAmount(spendable.maxSpendable)}`
+        );
+        throw new TooManyUtxosError({
+          amountNeeded,
+          totalAvailable: spendable.total,
+          utxoCount: spendable.count,
+          maxSpendable: spendable.maxSpendable,
+          maxNetToRecipient,
+          maxGrossToRecipient,
+          maxInputs: MAX_UTXOS_PER_TX,
+        });
+      }
 
       // Select UTXOs
       const { selectedUtxos, signingAddresses, tokensIn } =

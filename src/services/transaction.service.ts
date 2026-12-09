@@ -18,6 +18,7 @@ import { FireblocksService } from "./fireblocks.service.js";
 import { createDERSignature } from "../utils/crypto.utils.js";
 import { satoshisToTokens } from "../utils/token.utils.js";
 import { Logger } from "../utils/logger.js";
+import { MAX_UTXOS_PER_TX } from "../utils/errors.js";
 
 /**
  * Service for handling BSV transaction operations
@@ -34,6 +35,24 @@ export class TransactionService {
     this.fireblocksService = fireblocksService;
     this.logger = new Logger('TransactionService');
     this.logger.debug('Initialized');
+  }
+
+  /**
+   * Work out how much can be spent in one transaction given the input limit
+   * @param utxos Available UTXOs
+   * @param maxInputs Maximum number of inputs per transaction
+   * @returns Total held, UTXO count and the sum of the `maxInputs` largest UTXOs
+   */
+  getSpendableSummary(
+    utxos: UTXO[],
+    maxInputs: number = MAX_UTXOS_PER_TX
+  ): { total: number; count: number; maxSpendable: number } {
+    const amounts = utxos.map((u) => u.data.bsv21.amt).sort((a, b) => b - a);
+    return {
+      total: amounts.reduce((sum, a) => sum + a, 0),
+      count: amounts.length,
+      maxSpendable: amounts.slice(0, maxInputs).reduce((sum, a) => sum + a, 0),
+    };
   }
 
   /**
@@ -101,6 +120,13 @@ export class TransactionService {
       throw new Error(`Insufficient MNEE tokens: have ${tokensIn}, need ${amountNeeded}`);
     }
     
+    // Defensive: the caller is expected to have checked this already (with a detailed error)
+    if (selectedUtxos.length > MAX_UTXOS_PER_TX) {
+      throw new Error(
+        `Transaction would need ${selectedUtxos.length} inputs, exceeding the limit of ${MAX_UTXOS_PER_TX}`
+      );
+    }
+
     this.logger.info(`Selected ${selectedUtxos.length} UTXOs with a total of ${tokensIn} tokens`);
     return { selectedUtxos, signingAddresses, tokensIn };
   }
